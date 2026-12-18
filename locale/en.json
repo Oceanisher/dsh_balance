@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Remaining balance",
-    "description": "Shows the signed-in account's remaining credit in the composer statistics row."
+    "description": "Shows the signed-in account's remaining credit in the composer statistics row, with an estimated spend for this chat on hover."
   }
 }

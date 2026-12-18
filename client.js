@@ -48,6 +48,7 @@ window.__ModuleLoader__.load({
         case 'refresh': return zh ? '\u70b9\u51fb\u5237\u65b0' : 'click to refresh';
         case 'recharge': return zh ? '\u5145\u503c\u4f59\u989d' : 'Recharged';
         case 'bonus': return zh ? '\u8d60\u9001\u4f59\u989d' : 'Bonus credit';
+        case 'sessionCost': return zh ? '\u672c\u5bf9\u8bdd\u7d2f\u8ba1' : 'This chat';
         default: return '';
       }
     }
@@ -93,6 +94,58 @@ window.__ModuleLoader__.load({
     /** @returns true for a wallet row carrying a usable balance string. */
     function isWallet(wallet) {
       return wallet !== null && typeof wallet === 'object' && typeof wallet.balance === 'string';
+    }
+
+    /**
+     * Format one CNY decimal string for the tooltip: whole amounts keep two
+     * decimals with digit grouping, sub-yuan amounts keep up to four, and
+     * positive values below 0.0001 show as `<0.0001`.
+     * @param text - decimal string from the host projection.
+     * @returns display text without the currency symbol.
+     */
+    function formatCost(text) {
+      const value = Number(text);
+      if (!Number.isFinite(value)) return String(text);
+      if (value <= 0) return '0.00';
+      if (value < 0.0001) return '<0.0001';
+      const digits = value >= 1 ? 2 : 4;
+      const factor = digits === 2 ? 100 : 10000;
+      const rounded = Math.round(value * factor) / factor;
+      try {
+        return rounded.toLocaleString(uiLanguage(), {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: digits,
+        });
+      } catch {
+        return rounded.toFixed(digits);
+      }
+    }
+
+    /**
+     * @param cost - the host session-cost projection view, if any.
+     * @returns the hover line for this conversation's estimated cost, or null.
+     */
+    function costLine(cost) {
+      if (cost === null || cost === undefined || typeof cost !== 'object'
+        || typeof cost.costCny !== 'string' || !Number.isFinite(Number(cost.costCny))) {
+        return null;
+      }
+      const zh = isChinese();
+      let text = copy('sessionCost') + '\uff1a\u00a5' + formatCost(cost.costCny)
+        + (zh ? '\uff08\u4f30\u7b97' : ' (estimate');
+      const unpriced = Number(cost.unpricedTokens);
+      if (Number.isFinite(unpriced) && unpriced > 0) {
+        let tokens;
+        try {
+          tokens = unpriced.toLocaleString(uiLanguage());
+        } catch {
+          tokens = String(unpriced);
+        }
+        text += zh
+          ? '\uff0c\u53e6\u6709 ' + tokens + ' tokens \u672a\u8ba1\u4ef7'
+          : ', plus ' + tokens + ' unpriced tokens';
+      }
+      return text + (zh ? '\uff09' : ')');
     }
 
     /**
@@ -142,6 +195,9 @@ window.__ModuleLoader__.load({
       const useProjectionSafe = typeof props.useProjection === 'function' ? props.useProjection : NO_HOOK;
       const running = useSessionSafe((snapshot) => (snapshot === undefined || snapshot === null ? undefined : snapshot.running));
       const usage = useProjectionSafe('tokenUsage');
+      // Estimated cost of this conversation, folded on the host from its usage
+      // events; undefined while the host projection is unavailable.
+      const cost = useProjectionSafe('dshBalanceCost');
       const turnSignature = usage === undefined || usage === null
         ? ''
         : [usage.uncachedInputTokens, usage.cacheReadTokens, usage.cacheWriteTokens, usage.outputTokens].join(':');
@@ -189,12 +245,9 @@ window.__ModuleLoader__.load({
             return;
           }
           const bonus = Array.isArray(reading.bonusWallets) ? reading.bonusWallets.filter(isWallet) : [];
-          const detail = [
-            copy('recharge') + '\uff1a' + wallets.map(walletText).join(' \u00b7 '),
-            bonus.length > 0 ? copy('bonus') + '\uff1a' + bonus.map(walletText).join(' \u00b7 ') : null,
-            copy('refresh'),
-          ].filter((line) => line !== null).join('\uff1b');
-          setView({ amount: wallets.map(walletText).join(' \u00b7 '), detail });
+          // Keep raw wallets so the tooltip can pick up live projection updates
+          // (the session cost) without waiting for another balance read.
+          setView({ wallets, bonus });
         };
         load();
         reloadRef.current = () => { load(true); };
@@ -218,18 +271,25 @@ window.__ModuleLoader__.load({
       }, []);
 
       if (view === null) return null;
+      const amount = view.wallets.map(walletText).join(' \u00b7 ');
+      const detail = [
+        copy('recharge') + '\uff1a' + amount,
+        view.bonus.length > 0 ? copy('bonus') + '\uff1a' + view.bonus.map(walletText).join(' \u00b7 ') : null,
+        costLine(cost),
+        copy('refresh'),
+      ].filter((line) => line !== null).join('\uff1b');
       // The dock row is a flex container whose only other child is the context
       // meter rendered after the slot, so `order: 1` puts this last.
       return h('span', { className: 'dsh-balance-anchor', 'data-composer-stat': 'balance' },
         h('button', {
           type: 'button',
           className: 'dsh-balance-pill',
-          title: view.detail,
-          'aria-label': copy('prefix') + view.amount + ' \u2014 ' + copy('refresh'),
+          title: detail,
+          'aria-label': copy('prefix') + amount + ' \u2014 ' + copy('refresh'),
           onClick: () => { reloadRef.current(); },
         },
           h(WalletIcon),
-          h('span', null, view.amount)));
+          h('span', null, amount)));
     }
 
     return {

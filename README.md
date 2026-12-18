@@ -1,13 +1,13 @@
-> Deepseek Harness 插件：显示账号余额
+> Deepseek Harness 插件：显示账号余额与本对话累计金额估算
 
 # dsh-balance
 
-在 DSH 输入框下方的统计行显示当前登录账号的剩余余额。
+在 DSH 输入框下方的统计行显示当前登录账号的剩余余额，悬停还能看到本对话累计花费的估算金额。
 
 ## 安装
 
 ```
-plugin_manager install_bundle target=git+https://github.com/Oceanisher/dsh_balance.git#v1.0.1
+plugin_manager install_bundle target=git+https://github.com/Oceanisher/dsh_balance.git#v1.1.0
 ```
 
 安装后重启 DSH。卸载：`plugin_manager remove_bundle target=@local/dsh-balance`。
@@ -16,8 +16,36 @@ plugin_manager install_bundle target=git+https://github.com/Oceanisher/dsh_balan
 
 输入框下方最后会出现一枚钱包图标 + 余额，例如 `¥12.30`。
 
-- 悬停显示充值余额与赠送余额的拆分，点击立即刷新；
+- 悬停显示充值余额与赠送余额的拆分、本对话累计金额估算，点击立即刷新；
 - 每轮对话结束、窗口重新聚焦、页面回到前台时自动更新，最长 5 分钟兜底一次；
 - 未登录或读取失败时不显示，不影响其他界面。
 
-需要 DeepSeek 账号登录；API Key 模式下没有余额可读。
+需要 DeepSeek 账号登录；API Key 模式下没有余额可读。余额为账号钱包，和本对话的模型用量费用不是同一口径。
+
+## 本对话累计金额（估算）
+
+悬停详情里的「本对话累计」按 **DeepSeek 官方 API 列表价** 估算本会话的模型 token 费用，单位为人民币。它是参考值，**实际扣费以 DeepSeek 开放平台账单为准**（余额可能还有赠送额度、优惠或其它产品消耗）。
+
+### 价格表（元 / 百万 tokens）
+
+| 模型 | 时段 | 输入（缓存未命中） | 输入（缓存命中） | 输出 |
+| --- | --- | ---: | ---: | ---: |
+| deepseek-flash（含 deepseek-v4-flash、deepseek-v4-flash-vision-exp） | 空闲 | 1 | 0.02 | 4 |
+| deepseek-flash（含 deepseek-v4-flash、deepseek-v4-flash-vision-exp） | 高峰 | 2 | 0.04 | 8 |
+| deepseek-v4-pro | 空闲 | 4.5 | 0.15 | 13.5 |
+| deepseek-v4-pro | 高峰 | 9 | 0.30 | 27 |
+
+缓存写入按 0 计（DeepSeek 官方不额外收费）。
+
+### 计算口径
+
+- **数据来源**：本会话的 DSH 事件流。每条助手回复产生一条费用；token 取该回复的 `usage`（缓存未命中输入、缓存命中输入、缓存写入、输出）。
+- **高峰时段**：北京时间周一至周五 09:00–12:00、14:00–18:00，不含国务院公布的法定节假日；其余时段（含周末、法定节假日全天）按空闲价。09:00 和 14:00 起算高峰，12:00 和 18:00 起不再算高峰。
+- **时间判定**：按每条 `usage` 事件的北京时间归档；一条流式回复恰好跨越价格时段边界时，整条按事件时间归档，因此是估算。
+- **节假日**：内置国务院办公厅公布的 2026 年、2027 年放假日期（不含调休上班的周末，周末仍按空闲价）。其他年份只按周一至周五判断，不排除法定节假日，可能高估，需要更新内置表。
+- **重试与替换**：与 DSH 自带的会话 token 统计同一口径——同一 turn/step 后续的 usage 样本会替换前一个采样（流式回复的中间采样在结束时被最终值覆盖），不同 step 或不同 turn 的用量累加；`llm/retry-started` 会清掉当前可替换槽位，重试后的采样重新计费。失败的尝试没有 usage 时不收费。
+- **模型识别**：助手消息以 `message.source` 中 `kind=model` 的模型名为准；流式 `assistant/attempt` 的中间采样退回到最近一次 `request/header` 的 `config.model`。模型名大小写不敏感。
+- **未计价模型**：不在价格表内的模型不计入金额，其 token 会在悬停详情里标为「另有 N tokens 未计价」，不会混入已知模型的估价。
+- **不含**：其它产品、联网搜索等非 token 费用，以及本插件展示的余额数据本身不会改变预估结果。
+
+价格表、高峰规则与节假日若官方调整，需要更新本插件后重新预估；旧会话在插件更新后会按新表重新折叠。

@@ -123,9 +123,10 @@ assert(tree !== null && tree.children[0].type === 'button', 'renders without inj
 // Turn-settle refresh: the shell forwards useSession/useProjection to dock entries.
 let runningState = false;
 let usageState;
+let costState;
 const shell = () => ({
   useSession: (selector) => selector({ running: runningState }),
-  useProjection: (key) => (key === 'tokenUsage' ? usageState : undefined),
+  useProjection: (key) => (key === 'tokenUsage' ? usageState : key === 'dshBalanceCost' ? costState : undefined),
 });
 const shellProps = () => ({ ...registration.options.inject(), ...shell() });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -149,6 +150,53 @@ before = balanceReads;
 renderWith(shellProps());
 await sleep(1700);
 assert(balanceReads === before, 'an unchanged Turn state reads nothing extra');
+
+// Conversation cost line from the host projection.
+tree = renderWith(shellProps());
+assert(!tree.children[0].props.title.includes('\u672c\u5bf9\u8bdd\u7d2f\u8ba1'), 'no cost line while the host projection is unavailable');
+
+costState = { costCny: '1.23456789', unpricedTokens: 0 };
+tree = renderWith(shellProps());
+let title = tree.children[0].props.title;
+assert(title.includes('\u672c\u5bf9\u8bdd\u7d2f\u8ba1\uff1a\u00a51.23\uff08\u4f30\u7b97\uff09'), 'tooltip shows the accumulated conversation cost: ' + title);
+assert(title.indexOf('\u672c\u5bf9\u8bdd\u7d2f\u8ba1') > title.indexOf('\u8d60\u9001\u4f59\u989d') && title.indexOf('\u672c\u5bf9\u8bdd\u7d2f\u8ba1') < title.indexOf('\u70b9\u51fb\u5237\u65b0'), 'cost line sits between credit lines and the refresh hint');
+assert(tree.children[0].children[1].children[0] === '\u00a512.30 \u00b7 $<0.01', 'the cost line does not change the balance amount shown');
+before = balanceReads;
+await sleep(50);
+assert(balanceReads === before, 'cost updates do not re-read the account balance');
+
+costState = { costCny: '0.00004900', unpricedTokens: 12345 };
+tree = renderWith(shellProps());
+assert(tree.children[0].props.title.includes('\u672c\u5bf9\u8bdd\u7d2f\u8ba1\uff1a\u00a5<0.0001\uff08\u4f30\u7b97\uff0c\u53e6\u6709 12,345 tokens \u672a\u8ba1\u4ef7\uff09'), 'sub-cent cost and unpriced tokens are labelled: ' + tree.children[0].props.title);
+
+costState = { costCny: '0.00420000', unpricedTokens: 0 };
+tree = renderWith(shellProps());
+assert(tree.children[0].props.title.includes('\u672c\u5bf9\u8bdd\u7d2f\u8ba1\uff1a\u00a50.0042\uff08\u4f30\u7b97\uff09'), 'sub-yuan cost keeps up to four decimals');
+
+costState = { costCny: '0.50000000', unpricedTokens: 0 };
+tree = renderWith(shellProps());
+assert(tree.children[0].props.title.includes('\u672c\u5bf9\u8bdd\u7d2f\u8ba1\uff1a\u00a50.50\uff08\u4f30\u7b97\uff09'), 'half a yuan shows two decimals');
+
+costState = { costCny: '0.00000000', unpricedTokens: 0 };
+tree = renderWith(shellProps());
+assert(tree.children[0].props.title.includes('\u672c\u5bf9\u8bdd\u7d2f\u8ba1\uff1a\u00a50.00\uff08\u4f30\u7b97\uff09'), 'zero cost still shows a line');
+
+costState = { costCny: '12.34567890' };
+tree = renderWith(shellProps());
+assert(tree.children[0].props.title.includes('\u672c\u5bf9\u8bdd\u7d2f\u8ba1\uff1a\u00a512.35\uff08\u4f30\u7b97\uff09'), 'no unpriced note without unpriced tokens: ' + tree.children[0].props.title);
+
+costState = { costCny: 'not-a-number' };
+tree = renderWith(shellProps());
+assert(!tree.children[0].props.title.includes('\u672c\u5bf9\u8bdd\u7d2f\u8ba1'), 'malformed cost projection is ignored');
+assert(tree !== null, 'balance stays visible despite a malformed cost projection');
+
+document.documentElement.lang = 'en-US';
+costState = { costCny: '1.23456789', unpricedTokens: 42 };
+tree = renderWith(shellProps());
+assert(tree.children[0].props.title.includes('This chat\uff1a\u00a51.23 (estimate, plus 42 unpriced tokens)'), 'English tooltip copy: ' + tree.children[0].props.title);
+document.documentElement.lang = 'zh-CN';
+costState = { costCny: '1.23456789', unpricedTokens: 0 };
+tree = renderWith(shellProps());
 
 accountMode = 'signed-out';
 button.props.onClick();
